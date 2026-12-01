@@ -262,9 +262,16 @@ export function lineCites(line: string, id: string): boolean {
 	return new RegExp(`(^|[^a-z0-9_])${escaped}($|[^a-z0-9_])`).test(line);
 }
 
-/** The citation of §6 on a line, if there is one. */
-export function citationOn(line: string): string | null {
-	return /\[(?:doc|correo):[^\]]*\]/.exec(line)?.[0] ?? null;
+/**
+ * The citation of §6 on a line that carries `id`. It has to be the one that contains the id, not the first one on
+ * the line (a line may cite a document and an email). If the id goes loose, the citation is still text, built from
+ * its prefix, because whoever consumes this (Correo) always gets a `cita` string.
+ */
+export function citationOn(line: string, id: string): string {
+	const citations = line.match(/\[(?:doc|correo):[^\]]*\]/g) ?? [];
+	const own = citations.find((citation) => citation.includes(id));
+	if (own !== undefined) return own;
+	return id.startsWith("c_") ? `[correo: ${id}]` : `[doc: ${id}]`;
 }
 
 /**
@@ -450,7 +457,7 @@ async function usages(ctx: Ctx): Promise<void> {
 	// the whole folder by hand.
 	const found = await ctx.memory.git.run(["grep", "-l", "-I", "-F", "-e", id], { allowFail: true });
 	const paths = found.code === 0 ? found.stdout.split("\n").filter(Boolean) : [];
-	const usos: { nota: string; titulo: string; linea: number; texto: string; cita: string | null }[] = [];
+	const usos: { nota: string; titulo: string; linea: number; texto: string; cita: string }[] = [];
 	for (const path of paths.sort()) {
 		const row = ctx.memory.index.getNote(path);
 		if (!row) continue; // a file that is not a note cites nothing
@@ -458,7 +465,7 @@ async function usages(ctx: Ctx): Promise<void> {
 		if (source === null) continue;
 		source.split("\n").forEach((line, index) => {
 			if (!lineCites(line, id)) return;
-			usos.push({ nota: path, titulo: row.title ?? row.name, linea: index + 1, texto: line.trim().slice(0, 500), cita: citationOn(line) });
+			usos.push({ nota: path, titulo: row.title ?? row.name, linea: index + 1, texto: line.trim().slice(0, 500), cita: citationOn(line, id) });
 		});
 	}
 	ctx.res.status(200).json({ id, total: usos.length, usos });

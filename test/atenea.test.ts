@@ -336,6 +336,25 @@ describe("read routes", () => {
 		expect(unknown.body).toMatchObject({ total: 0, usos: [] });
 		expect((await call("/usos/no-es-un-id")).status).toBe(400);
 	});
+
+	it("gives the citation of the id that is asked for, never another app's or a null", async () => {
+		await call("/notas", {
+			method: "POST",
+			body: {
+				ruta: "temas/varias.md",
+				contenido: note("Varias", "Citas", "Visto en [doc: f_7k2m9xqa · a.pdf] y [correo: c_3hq8z0v2k1ma · 2026-11-26 · «Asunto»].\n\nSolo el id suelto: f_abcd1234 y pegado xf_abcd1234x.\n"),
+				motivo: "Citas",
+			},
+		});
+		const mail = await call("/usos/c_3hq8z0v2k1ma");
+		const fromVarias = (mail.body.usos as { nota: string; cita: string }[]).find((uso) => uso.nota === "temas/varias.md");
+		// Not the document citation that comes first on the line.
+		expect(fromVarias?.cita).toBe("[correo: c_3hq8z0v2k1ma · 2026-11-26 · «Asunto»]");
+		const loose = await call("/usos/f_abcd1234");
+		expect(loose.body.total).toBe(1);
+		// The id goes loose: `cita` is still text, and the id glued to letters is not a second use.
+		expect((loose.body.usos as { cita: string }[])[0]?.cita).toBe("[doc: f_abcd1234]");
+	});
 });
 
 describe("write routes", () => {

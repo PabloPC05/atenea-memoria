@@ -438,6 +438,44 @@ describe("events (§8)", () => {
 		expect(Number(backlog[0]?.id)).toBeLessThan(Number(backlog[1]?.id));
 	});
 
+	it("replays everything after Last-Event-ID, not only the first 500", async () => {
+		const startSeq = store.lastSeq();
+		const insert = store.db.prepare("INSERT INTO events (kind, path, at, commit_hash) VALUES (?, ?, ?, ?)");
+		const at = new Date().toISOString();
+		for (let i = 0; i < 600; i += 1) insert.run("nota_cambiada", `temas/atraso-${i}.md`, at, "0".repeat(40));
+		const controller = new AbortController();
+		const opened = await fetch(`${base}/eventos`, {
+			headers: { ...signature(KEY, { method: "GET", route: "/eventos", subject: "agente:pruebas", permissions: "leer", time: tick(), body: "" }), "last-event-id": String(startSeq) },
+			signal: controller.signal,
+		});
+		expect(opened.status).toBe(200);
+		const got = await events(opened, { count: 600, ms: 5_000 });
+		controller.abort();
+		// The 600 seeded ones and nothing older: the last one is the newest event, not the 500th.
+		expect(got.length).toBe(600);
+		expect(Number(got[0]?.id)).toBe(startSeq + 1);
+		expect(Number(got[599]?.id)).toBe(startSeq + 600);
+	});
+
+	it("says it with a recarga event when the asked-for events are no longer kept", async () => {
+		store.db.exec("DELETE FROM events");
+		const insert = store.db.prepare("INSERT INTO events (kind, path, at, commit_hash) VALUES (?, ?, ?, ?)");
+		const at = new Date().toISOString();
+		for (let i = 0; i < 3; i += 1) insert.run("nota_cambiada", `temas/quedan-${i}.md`, at, "0".repeat(40));
+		const oldest = store.firstSeq();
+		expect(oldest).toBeGreaterThan(1);
+		const controller = new AbortController();
+		const opened = await fetch(`${base}/eventos`, {
+			headers: { ...signature(KEY, { method: "GET", route: "/eventos", subject: "agente:pruebas", permissions: "leer", time: tick(), body: "" }), "last-event-id": "0" },
+			signal: controller.signal,
+		});
+		expect(opened.status).toBe(200);
+		const got = await events(opened, { count: 1, ms: 3_000 });
+		controller.abort();
+		expect(got[0]?.data).toMatchObject({ tipo: "recarga", datos: { motivo: "eventos_perdidos", desde: 0, disponible_desde: oldest } });
+		expect(Number(got[0]?.id)).toBe(oldest - 1);
+	});
+
 	it("refuses the stream without a signature", async () => {
 		const response = await fetch(`${base}/eventos`);
 		expect(response.status).toBe(401);

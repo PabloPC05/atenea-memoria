@@ -8,7 +8,7 @@ import { buildFtsQuery } from "../search-index.js";
 import { noteName } from "../util.js";
 import { AteneaError, badRequest, forbidden, fromMemoryError, internal, notFound } from "./errors.js";
 import { bodyHash, can, checkSignature, type Caller, type Permission, SeenSignatures } from "./firma.js";
-import { AteneaStore, type MemoryEvent } from "./store.js";
+import { AteneaStore, MAX_BACKLOG, type MemoryEvent } from "./store.js";
 
 /**
  * The Atenea listener: a second HTTP listener, off unless the configuration turns it on, that only answers
@@ -402,14 +402,26 @@ async function usages(ctx: Ctx): Promise<void> {
 async function events(ctx: Ctx): Promise<void> {
 	const { req, res } = ctx;
 	const header = Number.parseInt(req.header("last-event-id") ?? "", 10);
-	const from = Number.isFinite(header) ? header : Number.NaN;
-	let written = 0;
+	const from = Number.isFinite(header) ? header : null;
 
-	const write = (event: MemoryEvent): void => {
+	// The stream stays open on purpose: the socket timeout is turned off here and nowhere else, so a write with a
+	// body that trickles in keeps the server's own deadline.
+	req.setTimeout(0);
+
+	let written = 0;
+	let replaying = true;
+	const pending: MemoryEvent[] = [];
+	const emit = (event: MemoryEvent): void => {
 		if (event.seq <= written) return;
 		written = event.seq;
 		const datos = { nombre: noteName(event.path), commit: event.commit };
 		res.write(`id: ${event.seq}\ndata: ${JSON.stringify({ tipo: event.kind, id: event.path, fecha: atUtc(event.at), datos })}\n\n`);
+	};
+	// A live event that arrives while the backlog is being replayed waits its turn: if it were written first, the
+	// older ones would look already written and be dropped.
+	const write = (event: MemoryEvent): void => {
+		if (replaying) pending.push(event);
+		else emit(event);
 	};
 
 	res.status(200);
@@ -442,10 +454,35 @@ async function events(ctx: Ctx): Promise<void> {
 		ctx.log("warn", "atenea.events.catch_up_failed", { error: String((error as Error).message) });
 	}
 
-	// With `Last-Event-ID`, everything after it; without it, only what happens from now on.
-	for (const event of Number.isFinite(from) ? ctx.store.since(from) : []) write(event);
+	if (from !== null) {
+		const newest = ctx.store.lastSeq();
+		const oldest = ctx.store.firstSeq();
+		const expected = Math.max(from + 1, 1);
+		let cursor = from;
+		// §8: when what the client asks for is no longer kept, say so with an explicit event and let it reload the
+		// state; going quiet would leave it thinking it is up to date.
+		if (from > newest || (oldest > 0 && oldest > expected)) {
+			const id = from > newest ? newest : oldest - 1;
+			written = Math.max(written, id);
+			cursor = id;
+			const datos = { motivo: "eventos_perdidos", desde: from, disponible_desde: oldest > 0 ? oldest : null };
+			res.write(`id: ${id}\ndata: ${JSON.stringify({ tipo: "recarga", id: null, fecha: new Date(ctx.now()).toISOString(), datos })}\n\n`);
+		}
+		// Everything after `from`, not just the first 500: a client that was away a while is not left behind.
+		for (;;) {
+			const batch = ctx.store.since(cursor, MAX_BACKLOG);
+			if (batch.length === 0) break;
+			for (const event of batch) emit(event);
+			cursor = batch[batch.length - 1]!.seq;
+			if (batch.length < MAX_BACKLOG) break;
+		}
+	}
+	replaying = false;
+	for (const event of pending.sort((a, b) => a.seq - b.seq)) emit(event);
+	pending.length = 0;
+
 	if (res.writableEnded) close();
-	else ctx.log("info", "atenea.events.open", { sujeto: ctx.caller.sujeto, from: Number.isFinite(from) ? from : null });
+	else ctx.log("info", "atenea.events.open", { sujeto: ctx.caller.sujeto, from });
 }
 
 // ── write handlers (§5: `Idempotency-Key` on every one of them) ──────────────

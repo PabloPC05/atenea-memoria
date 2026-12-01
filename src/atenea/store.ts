@@ -169,6 +169,12 @@ export class AteneaStore {
 		return Number(row?.seq ?? 0);
 	}
 
+	/** The oldest event number still kept, 0 when there is none. What was pruned before it is gone. */
+	firstSeq(): number {
+		const row = this.db.prepare("SELECT COALESCE(MIN(seq), 0) AS seq FROM events").get() as Row | undefined;
+		return Number(row?.seq ?? 0);
+	}
+
 	/** Calls `listener` for every event appended from now on; the returned function stops it. */
 	subscribe(listener: (event: MemoryEvent) => void): () => void {
 		this.listeners.add(listener);

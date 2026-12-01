@@ -240,8 +240,30 @@ describe("read routes", () => {
 		const punctuation = await call("/buscar?q=%C2%BF%3F");
 		expect(punctuation.status).toBe(200);
 		expect(punctuation.body).toEqual({ total: 0, resultados: [] });
-		// The full-text page of the memory is 50 sections: asking for more is the caller's mistake.
-		expect((await call("/buscar?q=te&limite=100")).status).toBe(400);
+		// §5 allows up to 200; the memory gives at most 50 sections per page, with `total` and `siguiente`.
+		expect((await call("/buscar?q=te&limite=100")).status).toBe(200);
+		expect((await call("/buscar?q=te&limite=200")).status).toBe(200);
+		expect((await call("/buscar?q=te&limite=201")).status).toBe(400);
+	});
+
+	it("paginates a search with despues, and refuses a cursor that is not one", async () => {
+		for (const name of ["uno", "dos", "tres"]) {
+			const made = await call("/notas", { method: "POST", body: { ruta: `temas/pagina-${name}.md`, contenido: note(name, "Pagina", `Contenido paginable ${name}.`), motivo: "Pagina" } });
+			expect(made.status).toBe(201);
+		}
+		const first = await call("/buscar?q=paginable&limite=1");
+		expect(first.status).toBe(200);
+		expect(first.body.total).toBe(3);
+		expect((first.body.resultados as unknown[]).length).toBe(1);
+		const cursor = first.body.siguiente as string;
+		expect(typeof cursor).toBe("string");
+		const second = await call(`/buscar?q=paginable&limite=1&despues=${encodeURIComponent(cursor)}`);
+		expect((second.body.resultados as unknown[]).length).toBe(1);
+		const firstId = (first.body.resultados as { id: string }[])[0]?.id;
+		const secondId = (second.body.resultados as { id: string }[])[0]?.id;
+		expect(secondId).not.toBe(firstId);
+		// A cursor that decodes to nothing is a 400, never a silent first page.
+		expect((await call(`/buscar?q=paginable&despues=${encodeURIComponent("../..")}`)).status).toBe(400);
 	});
 
 	it("lists notes by folder, one page at a time", async () => {

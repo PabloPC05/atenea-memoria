@@ -207,8 +207,12 @@ function encodeCursor(offset: number): string {
 
 function decodeCursor(value: string | undefined): number {
 	if (value === undefined || value === "") return 0;
-	const offset = Number(Buffer.from(value, "base64url").toString("utf8"));
-	if (!Number.isInteger(offset) || offset < 0) throw badRequest("«despues» no es un cursor de esta memoria.");
+	const text = Buffer.from(value, "base64url").toString("utf8");
+	// A cursor is the base64url of a number: anything else (a garbage string that decodes to nothing, `..`, a
+	// percentage) is a 400, not «start from the beginning».
+	if (!/^\d+$/.test(text)) throw badRequest("«despues» no es un cursor de esta memoria.");
+	const offset = Number(text);
+	if (!Number.isSafeInteger(offset)) throw badRequest("«despues» no es un cursor de esta memoria.");
 	return offset;
 }
 
@@ -351,22 +355,29 @@ function search(ctx: Ctx): void {
 		ctx.res.status(200).json({ total: 0, resultados: [] });
 		return;
 	}
-	// The memory's own full-text page: at most 50 sections at a time, `total` says how many there are.
-	const limit = limitOf(ctx.req.query, 50, 50);
+	// §5 allows `limite` up to 200; the memory's own full-text page gives at most 50 sections at a time, and
+	// `total` plus `siguiente` say how many there are and where the next page starts.
+	const limit = limitOf(ctx.req.query, 50, 200);
 	// A query with nothing to look for (only punctuation, for instance) is an empty page, not a mistake.
 	if (buildFtsQuery(q) === null) {
 		ctx.res.status(200).json({ total: 0, resultados: [] });
 		return;
 	}
 	const folder = queryText(ctx.req.query, "carpeta");
+	const offset = decodeCursor(queryText(ctx.req.query, "despues"));
 	const page = ctx.memory.search({
 		query: q,
-		limit,
+		limit: Math.min(limit, 50),
+		offset,
 		highlight: false,
 		...(folder ? { folder } : {}),
 		...(flag(queryText(ctx.req.query, "archivo"), "archivo") ? { include_archive: true } : {}),
 	});
-	ctx.res.status(200).json({ total: page.total, resultados: page.hits.map((hit) => noteOut(ctx.memory, hit.path, hit.snippet)) });
+	ctx.res.status(200).json({
+		total: page.total,
+		resultados: page.hits.map((hit) => noteOut(ctx.memory, hit.path, hit.snippet)),
+		...(page.next_offset !== undefined ? { siguiente: encodeCursor(page.next_offset) } : {}),
+	});
 }
 
 /** `GET /notas?carpeta=&limite=&despues=` (§5): the notes of a folder, or all of them. */

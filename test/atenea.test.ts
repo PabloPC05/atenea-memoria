@@ -231,6 +231,8 @@ describe("read routes", () => {
 		expect(results.length).toBeGreaterThan(0);
 		expect(results[0]).toMatchObject({ id: "temas/universidad.md", tipo: "nota", titulo: "Universidad", ruta_web: null });
 		expect(typeof results[0]?.resumen).toBe("string");
+		// Dates as §5 writes them: ISO 8601 in UTC, with the Z (git gives the author's offset).
+		expect(String(results[0]?.fecha)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 		// Without a query there is nothing to look for, and that is not an error.
 		const empty = await call("/buscar?q=");
 		expect(empty.body).toEqual({ total: 0, resultados: [] });
@@ -417,7 +419,7 @@ describe("events (§8)", () => {
 		controller.abort();
 		expect(live.length).toBe(1);
 		expect(live[0]?.data).toMatchObject({ tipo: "nota_creada", id: "temas/evento.md" });
-		expect(typeof live[0]?.data?.fecha).toBe("string");
+		expect(String(live[0]?.data?.fecha)).toMatch(/Z$/);
 		expect(live[0]?.id).toBeTruthy();
 
 		// A change and a commit made by hand while nobody was listening, and a reconnect from the last event that

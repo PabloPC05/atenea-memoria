@@ -172,6 +172,13 @@ export function writeClient(caller: Caller): ClientIdentity {
 	return { id: `atenea:${caller.sujeto}`, name: `Atenea · ${caller.sujeto}`, scope: can(caller, "gestionar") ? "write" : "read", session: null };
 }
 
+/** A date as the contract writes them (§5): ISO 8601 in UTC, `2026-12-01T14:05:00Z`. Git gives the author's offset. */
+export function atUtc(value: string | null | undefined): string | null {
+	if (!value) return null;
+	const at = Date.parse(value);
+	return Number.isNaN(at) ? null : new Date(at).toISOString();
+}
+
 /** One note, in the shape of §7, for both `/buscar` and `/notas`. */
 function noteOut(memory: MemoryService, path: string, snippet: string | null = null) {
 	const row = memory.index.getNote(path);
@@ -180,7 +187,7 @@ function noteOut(memory: MemoryService, path: string, snippet: string | null = n
 		tipo: "nota",
 		titulo: row?.title ?? noteName(path),
 		resumen: snippet === null ? (row?.description ?? null) : snippet.replace(/\s+/g, " ").trim(),
-		fecha: row?.updatedAt ?? null,
+		fecha: atUtc(row?.updatedAt),
 		// The memory has no web of its own: there is no page to send anyone to (§7).
 		ruta_web: null,
 	};
@@ -339,7 +346,7 @@ async function readNote(ctx: Ctx): Promise<void> {
 		resumen: row?.description ?? null,
 		texto: note.content,
 		hash: note.hash,
-		fecha: ("updated_at" in note ? note.updated_at : null) ?? row?.updatedAt ?? null,
+		fecha: atUtc(("updated_at" in note ? note.updated_at : null) ?? row?.updatedAt),
 		secciones: note.sections,
 		frontmatter: note.frontmatter,
 		cita: `[[${note.name}]]`,
@@ -358,7 +365,7 @@ function resolve(ctx: Ctx): void {
 		nombre: row.name,
 		titulo: row.title ?? row.name,
 		resumen: row.description,
-		fecha: row.updatedAt ?? null,
+		fecha: atUtc(row.updatedAt),
 		cita: `[[${row.name}]]`,
 		ruta_web: null,
 		en_archivo: row.archived,
@@ -402,7 +409,7 @@ async function events(ctx: Ctx): Promise<void> {
 		if (event.seq <= written) return;
 		written = event.seq;
 		const datos = { nombre: noteName(event.path), commit: event.commit };
-		res.write(`id: ${event.seq}\ndata: ${JSON.stringify({ tipo: event.kind, id: event.path, fecha: event.at, datos })}\n\n`);
+		res.write(`id: ${event.seq}\ndata: ${JSON.stringify({ tipo: event.kind, id: event.path, fecha: atUtc(event.at), datos })}\n\n`);
 	};
 
 	res.status(200);

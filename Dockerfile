@@ -32,5 +32,6 @@ USER memoria
 ENV HOME=/var/lib/cli-memoria NODE_ENV=production
 VOLUME ["/var/lib/cli-memoria"]
 EXPOSE 8782
-ENTRYPOINT ["/app/bin/cli-memoria.mjs"]
+# El .mjs no está en git con permiso de ejecución (100644): se llama con node, que sí está en la imagen.
+ENTRYPOINT ["node", "/app/bin/cli-memoria.mjs"]
 CMD ["serve", "--config", "/etc/cli-memoria/config.toml"]

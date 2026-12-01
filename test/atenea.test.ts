@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -524,5 +524,15 @@ describe("the memory's own surface", () => {
 		expect(author).toEqual(["Test Writer", "create"]);
 		// A read-only token still cannot write.
 		await expect(env.memory.create(reader, { path: "temas/otro.md", content: note("Otro", "Otro", ""), reason: "No" })).rejects.toThrow(/read-only/);
+	});
+});
+
+describe("the image", () => {
+	it("starts with node, because the .mjs is not executable in git", async () => {
+		// The audit found the image built but `docker run … --help` died with «permission denied»: the ENTRYPOINT
+		// called the `.mjs` directly and git has it as 100644. This is the check that would have caught it.
+		const dockerfile = await readFile(join(process.cwd(), "Dockerfile"), "utf8");
+		expect(dockerfile).toMatch(/ENTRYPOINT\s*\[\s*"node"/);
+		expect(dockerfile).not.toMatch(/ENTRYPOINT\s*\[\s*"\/app\/bin\/cli-memoria\.mjs"/);
 	});
 });

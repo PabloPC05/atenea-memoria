@@ -41,8 +41,8 @@ function listen(app: ReturnType<typeof createAteneaApp>, address: string, port: 
 	return new Promise((resolve, reject) => {
 		const server = app.listen(port, address, () => resolve(server));
 		server.once("error", reject);
-		// A write is quick; what stays open is the events stream, and that is not a request to time out.
-		server.requestTimeout = 0;
+		// The request deadline stays as Node sets it: only the events stream turns its own socket timeout off, so a
+		// write whose body trickles in cannot hold a connection open forever.
 		server.headersTimeout = 60_000;
 	});
 }

@@ -6,7 +6,7 @@ import { silentLogger, type Logger } from "../log.js";
 import type { ClientIdentity, MemoryService } from "../memory.js";
 import { buildFtsQuery } from "../search-index.js";
 import { noteName } from "../util.js";
-import { AteneaError, badRequest, forbidden, fromMemoryError, internal, notFound } from "./errors.js";
+import { AteneaError, badRequest, forbidden, fromMemoryError, internal, notFound, unavailable } from "./errors.js";
 import { bodyHash, can, checkSignature, type Caller, type Permission, SeenSignatures } from "./firma.js";
 import { AteneaStore, MAX_BACKLOG, type MemoryEvent } from "./store.js";
 
@@ -33,6 +33,55 @@ const VERSION = "0.1.0";
 /** The reason a write is committed with when the caller does not give one: it becomes the commit message. */
 const DEFAULT_REASON = "Cambio desde Atenea";
 
+/** The most event streams kept open at once: beyond it a 503, instead of running out of descriptors. */
+export const MAX_EVENT_STREAMS = 100;
+
+/** How often the commits are looked at while somebody is listening (a write of the memory's own does not wait). */
+const CATCH_UP_MS = 15_000;
+
+/**
+ * The open event streams of the listener. One catch-up timer for all of them —not one per connection, which ran
+ * `git` once per stream every 15 s— and a cap on how many may be open, so a handful of clients cannot exhaust the
+ * process's descriptors and stop both listeners.
+ */
+export class EventStreams {
+	private open = 0;
+	private timer: ReturnType<typeof setInterval> | null = null;
+
+	constructor(
+		private readonly catchUp: () => Promise<void>,
+		private readonly log: Logger,
+		private readonly maximum = MAX_EVENT_STREAMS,
+	) {}
+
+	/** Takes a slot for a new stream; false when there is no room. */
+	enter(): boolean {
+		if (this.open >= this.maximum) return false;
+		this.open += 1;
+		if (this.timer === null) {
+			this.timer = setInterval(() => {
+				this.catchUp().catch((error: Error) => this.log("warn", "atenea.events.catch_up_failed", { error: error.message }));
+			}, CATCH_UP_MS);
+			this.timer.unref();
+		}
+		return true;
+	}
+
+	/** Frees the slot of a closed stream; the timer stops when the last one goes. */
+	leave(): void {
+		if (this.open === 0) return;
+		this.open -= 1;
+		if (this.open === 0 && this.timer !== null) {
+			clearInterval(this.timer);
+			this.timer = null;
+		}
+	}
+
+	get size(): number {
+		return this.open;
+	}
+}
+
 export interface AteneaAppOptions {
 	memory: MemoryService;
 	store: AteneaStore;
@@ -41,6 +90,8 @@ export interface AteneaAppOptions {
 	log?: Logger;
 	now?: () => number;
 	bodyLimit?: string;
+	/** How many event streams may be open at once (the tests use a small one). */
+	maxStreams?: number;
 }
 
 type Handler = (ctx: Ctx) => Promise<void> | void;
@@ -52,6 +103,7 @@ interface Ctx {
 	caller: Caller;
 	memory: MemoryService;
 	store: AteneaStore;
+	streams: EventStreams;
 	log: Logger;
 	now: () => number;
 	/** The route as this listener sees it, without the door's prefix and without the query. */
@@ -219,6 +271,9 @@ export function createAteneaApp(opts: AteneaAppOptions): express.Express {
 	const log = opts.log ?? silentLogger;
 	const now = opts.now ?? (() => Date.now());
 	const seen = new SeenSignatures();
+	const streams = new EventStreams(async () => {
+		await opts.store.catchUp(opts.memory.git);
+	}, log, opts.maxStreams);
 	const app = express();
 	app.disable("x-powered-by");
 
@@ -256,7 +311,7 @@ export function createAteneaApp(opts: AteneaAppOptions): express.Express {
 				throw forbidden(`Esta acción necesita el permiso «${matched.route.permission}» y la petición no lo trae.`);
 			}
 
-			await matched.route.handler({ req, res, caller, memory: opts.memory, store: opts.store, log, now, path, param: matched.param });
+			await matched.route.handler({ req, res, caller, memory: opts.memory, store: opts.store, streams, log, now, path, param: matched.param });
 		}),
 	);
 
@@ -401,6 +456,10 @@ async function usages(ctx: Ctx): Promise<void> {
 /** `GET /eventos` (§8): Server-Sent Events, with `Last-Event-ID` so a reconnect does not lose anything. */
 async function events(ctx: Ctx): Promise<void> {
 	const { req, res } = ctx;
+	// The cap is the only defence once `leer` is enough to open a stream: without it, enough streams exhaust the
+	// descriptors and both listeners stop accepting connections.
+	if (!ctx.streams.enter()) throw unavailable("Hay demasiados flujos de eventos abiertos: vuelve a intentarlo en un momento.");
+
 	const header = Number.parseInt(req.header("last-event-id") ?? "", 10);
 	const from = Number.isFinite(header) ? header : null;
 
@@ -436,14 +495,15 @@ async function events(ctx: Ctx): Promise<void> {
 	const unsubscribe = ctx.store.subscribe(write);
 	const heartbeat = setInterval(() => res.write(": latido\n\n"), 25_000).unref();
 	// A write of the memory's own knows when it commits; a `publish`, a `revert` or a hand-made commit does not, so
-	// while somebody is listening the commits are looked at once in a while.
-	const catchUp = setInterval(() => {
-		ctx.store.catchUp(ctx.memory.git).catch((error: Error) => ctx.log("warn", "atenea.events.catch_up_failed", { error: error.message }));
-	}, 15_000).unref();
+	// while somebody is listening the commits are looked at once in a while. That timer belongs to the listener, not
+	// to each stream (see `EventStreams`).
+	let closed = false;
 	const close = (): void => {
+		if (closed) return;
+		closed = true;
 		clearInterval(heartbeat);
-		clearInterval(catchUp);
 		unsubscribe();
+		ctx.streams.leave();
 	};
 	req.on("close", close);
 	res.on("close", close);

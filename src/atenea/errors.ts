@@ -30,6 +30,7 @@ export const notFound = (mensaje = "No existe esa nota.") => new AteneaError(404
 export const conflict = (mensaje: string) => new AteneaError(409, "conflicto", mensaje);
 export const tooLarge = (mensaje: string) => new AteneaError(413, "demasiado_grande", mensaje);
 export const internal = (mensaje = "Algo ha fallado dentro del servidor.") => new AteneaError(500, "error_interno", mensaje);
+export const unavailable = (mensaje: string) => new AteneaError(503, "demasiadas_conexiones", mensaje);
 
 /** The HTTP status and the short code for each of the memory's own errors. */
 const BY_CODE: Record<ErrorCode, { status: number; codigo: string; mensaje: string }> = {

@@ -3,8 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createAteneaApp } from "../src/atenea/api.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createAteneaApp, EventStreams } from "../src/atenea/api.js";
 import { AteneaStore } from "../src/atenea/store.js";
 import { loadConfig } from "../src/config.js";
 import { silentLogger } from "../src/log.js";
@@ -401,6 +401,54 @@ describe("write routes", () => {
 	});
 });
 
+describe("the open event streams", () => {
+	it("shares one catch-up timer among all the streams", () => {
+		vi.useFakeTimers();
+		try {
+			let calls = 0;
+			const streams = new EventStreams(async () => {
+				calls += 1;
+			}, silentLogger, 10);
+			expect(streams.enter()).toBe(true);
+			expect(streams.enter()).toBe(true);
+			vi.advanceTimersByTime(15_000);
+			// One timer for the process, not one per connection.
+			expect(calls).toBe(1);
+			streams.leave();
+			streams.leave();
+			vi.advanceTimersByTime(15_000);
+			expect(calls).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refuses a new stream with 503 when there are too many open", async () => {
+		const capped = createAteneaApp({ memory: env.memory, store, key: KEY, log: silentLogger, maxStreams: 1 });
+		const srv = await new Promise<Server>((resolve) => {
+			const started = capped.listen(0, "127.0.0.1", () => resolve(started));
+		});
+		const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+		const controller = new AbortController();
+		try {
+			const first = await fetch(`${url}/eventos`, {
+				headers: signature(KEY, { method: "GET", route: "/eventos", subject: "agente:pruebas", permissions: "leer", time: tick(), body: "" }),
+				signal: controller.signal,
+			});
+			expect(first.status).toBe(200);
+			const second = await fetch(`${url}/eventos`, {
+				headers: signature(KEY, { method: "GET", route: "/eventos", subject: "agente:pruebas", permissions: "leer", time: tick(), body: "" }),
+			});
+			expect(second.status).toBe(503);
+			expect(await second.json()).toMatchObject({ error: { codigo: "demasiadas_conexiones" } });
+		} finally {
+			controller.abort();
+			srv.closeAllConnections();
+			await new Promise<void>((resolve) => srv.close(() => resolve()));
+		}
+	});
+});
+
 describe("events (§8)", () => {
 	it("publishes a note created, changed or deleted, and replays them on Last-Event-ID", async () => {
 		const controller = new AbortController();
@@ -529,6 +577,8 @@ describe("the server as it starts", () => {
 			expect(mcpPort).toBeGreaterThan(0);
 			expect(running.atenea?.port).toBeGreaterThan(0);
 			expect(running.atenea?.port).not.toBe(mcpPort);
+			// The write deadline is not switched off for the whole listener (only the events stream turns its own off).
+			expect(running.atenea?.server.requestTimeout).toBeGreaterThan(0);
 			const health = await fetch(`http://127.0.0.1:${running.atenea?.port}/salud`);
 			expect(health.status).toBe(200);
 			// The MCP listener is where it was: it still answers 401 without a token, and knows nothing of Atenea.

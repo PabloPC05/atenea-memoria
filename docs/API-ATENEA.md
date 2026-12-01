@@ -84,9 +84,10 @@ La memoria **no tiene rutas públicas**: una nota se lee con permiso `leer` y na
   El `codigo` es corto y estable y el `mensaje` es la frase que se enseña; `detalle` es lo que dice la memoria por
   dentro (en inglés, como el resto de sus mensajes) y va solo para quien tenga que arreglarlo. Los códigos:
   `sin_firma` (401), `sin_permiso` (403), `peticion_invalida` (400), `no_encontrado` (404), `conflicto` (409),
-  `demasiado_grande` (413), `reglas` (422) y `error_interno` (500).
+  `demasiado_grande` (413), `reglas` (422), `error_interno` (500) y `demasiadas_conexiones` (503, solo en `/eventos`).
 - **Paginación**: `?limite=` (por defecto 50, máximo 200; fuera de ahí, 400) y `?despues=<cursor opaco>`. La
-  respuesta lleva `siguiente` cuando hay más, y eso es lo que se pasa en `despues`.
+  respuesta lleva `siguiente` cuando hay más, y eso es lo que se pasa en `despues`. Un cursor que no decodifica a un
+  número es **400**, nunca «desde el principio».
 - **Fechas**: ISO 8601 en UTC, `2026-12-01T14:05:00Z`.
 - **Idempotencia**: toda escritura acepta `Idempotency-Key`. Repetirla en 24 h devuelve la misma respuesta (con
   `Idempotent-Replayed: true`) sin repetir el efecto; la misma clave con **otra** petición es un **409**.
@@ -131,10 +132,13 @@ Todas cuelgan de este servidor sin el prefijo de la puerta (§3).
 ```
 
 - El `id` de una nota es **su ruta en la memoria**, que es lo que da el contrato (§6: la nota no tiene otro ID) y
-  lo que se escribe en una cita `[[nombre]]`.
+  lo que se escribe en una cita `[[nombre]]`. Con el contrato **v0.5** esto y `ruta_web: null` son lo que la
+  batería de conformidad espera: la memoria no tiene web, así que no hay otra ruta que dar.
 - `q` vacío no es un error: devuelve `{ "total": 0, "resultados": [] }`, como las demás apps.
-- `limite` va de 1 a 50: la búsqueda de la memoria devuelve como mucho 50 trozos por página y `total` dice cuántos
-  hay. `carpeta` limita a una carpeta y `archivo=1` incluye la de archivo.
+- `limite` va de 1 a 200, como en el §5; la búsqueda de la memoria da como mucho **50 trozos por página**, y
+  `total` dice cuántos hay. Si hay más, la respuesta lleva `siguiente`, que se pasa en `despues` para la página
+  siguiente (también con 200: se pagina de 50 en 50). `carpeta` limita a una carpeta y `archivo=1` incluye la de
+  archivo.
 
 **`/notas`** devuelve:
 
@@ -180,6 +184,8 @@ citas del §6 tal y como se escriben en la memoria.
 - Una entrada **por cita**, con su nota y su línea (1-based): la misma nota puede citar el mismo ID dos veces.
 - Vale tanto la cita `[doc: f_… · …]` como la de correo `[correo: c_… · …]` y el ID suelto en el texto, siempre
   que no vaya pegado a otras letras o números.
+- `cita` es **siempre texto** y es la cita de **ese** ID: si una línea cita un documento y un correo, cada `usos`
+  devuelve la suya. Si el ID va suelto, se compone `[doc: <id>]` o `[correo: <id>]` según el prefijo.
 - No se leen binarios ni nada que no sea una nota del índice.
 - Un ID con otra forma que `f_…`/`c_…` es **400**; uno que no cita nadie es `{ "total": 0, "usos": [] }`.
 
@@ -226,12 +232,21 @@ data: {"tipo":"nota_cambiada","id":"temas/universidad.md","fecha":"2026-12-01T14
 - Los eventos salen de **los commits del repo de notas**, no de quien los pide: cualquier escritura es un commit,
   venga del MCP, de esta escucha o de un `git commit` a mano. Un movimiento se ve como un borrado y una creación
   (el mismo criterio que usa el resto del servidor, que no sigue renombres).
-- Con `Last-Event-ID` se recibe lo que pasó mientras no estabas (hasta 500 de golpe: si hay más, se reconecta con
-  el último que llegó) y luego lo que vaya llegando. Sin `Last-Event-ID`, solo lo que pase desde ese momento.
+- Con `Last-Event-ID` se recibe **todo** lo que pasó mientras no estabas, no solo las primeras 500: el reenvío
+  sigue hasta el último evento guardado. Sin `Last-Event-ID`, solo lo que pase desde ese momento.
+- Si lo que pide el cliente ya no se guarda (se purgaron los eventos viejos, o la base se rehízo y el `id` que
+  manda va por delante), la escucha manda un evento explícito
+  `{"tipo":"recarga","id":null,"datos":{"motivo":"eventos_perdidos","desde":…,"disponible_desde":…}}` y sigue con
+  lo que conserva: el cliente recarga el estado en vez de creerse al día. Nunca se calla una pérdida.
+- Hay un tope de **100 flujos abiertos a la vez**; al que llega de más se le contesta **503**
+  `demasiadas_conexiones`. Con `leer` basta para abrir un flujo, así que el tope es la defensa para no agotar los
+  descriptores del proceso (y con ellos las dos escuchas).
 - Una escritura por aquí o por el MCP llega al flujo en cuanto se hace el commit; lo que se commitea por fuera
   (un `publish`, un `revert`, un commit a mano) se ve en cuanto el servidor mira el repo, que es al conectarse y
-  cada 15 s mientras alguien escucha.
-- Cada 25 s se manda un latido (`: latido`) para que no se caiga la conexión.
+  cada 15 s mientras alguien escucha. Ese repaso es **uno solo para todo el proceso**, no uno por conexión.
+- Cada 25 s se manda un latido (`: latido`) para que no se caiga la conexión. El plazo de petición del servidor se
+  deja como está y solo el flujo de eventos apaga el suyo: una escritura con el cuerpo a cuentagotas no se queda
+  colgada para siempre.
 
 ---
 

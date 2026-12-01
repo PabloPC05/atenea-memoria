@@ -163,6 +163,23 @@ El cuerpo JSON de `/mcp` está limitado a 32 MB, sitio de sobra para un `publish
 
 El servidor guarda el repo de notas en `data_dir/repo` y es su único escritor: ni remoto git, ni fetch, ni push, ni webhook que reciba uno. Las claves de la sincronización que se ha quitado (`[remote]`, `fetch_interval_seconds`, `webhook_secret_file`), las de la extracción de archivos adjuntos que también se ha quitado (`[ocr]`, `pdftotext`) y los endpoints `/hooks/git` y `/uploads/:filename` ya no existen; un `config.toml` antiguo sigue valiendo, y el servidor nombra esas claves en el log (`config.ignored_keys`) en vez de negarse a arrancar.
 
+### La escucha de Atenea (apagada por defecto)
+
+Cuando la memoria es la pieza «memoria» de [Atenea](https://github.com/PabloPC05/atenea), se le puede abrir una **segunda
+escucha** que solo atiende a la puerta: `127.0.0.1:8781`, peticiones firmadas por ella (contrato §4.4), búsqueda, notas,
+citas, `usos` y eventos. Es opcional y viene apagada: sin la tabla `[atenea]`, este servidor es exactamente el de antes
+—su puerto, sus tokens, su MCP y su CLI—.
+
+```toml
+[atenea]
+key_file = "/run/credenciales/atenea/memoria.clave"   # la clave compartida con la puerta; 16 bytes como mínimo
+# address = "127.0.0.1"    # por defecto
+# port = 8781              # por defecto
+```
+
+La clave es un secreto: va en un archivo, nunca en `config.toml` ni en una variable de entorno. Todo lo que hace esa
+escucha —rutas, firma, permisos, paginación, idempotencia y eventos— está en [`docs/API-ATENEA.md`](docs/API-ATENEA.md).
+
 ### NixOS
 
 ```nix

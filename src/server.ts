@@ -69,8 +69,6 @@ export async function startServer(config: ServerConfig, log: Logger = jsonLogger
 	});
 	if (config.atenea) {
 		atenea = await startAtenea(config.atenea, { memory, log, storePath: join(config.dataDir, "atenea.sqlite") });
-	} else {
-		log("info", "atenea.off", { why: "no [atenea] table in the configuration: the listener behind the door is not opened" });
 	}
 	return {
 		memory,

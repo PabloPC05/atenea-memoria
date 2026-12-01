@@ -162,7 +162,11 @@ describe("the door's signature", () => {
 	it("answers /salud without a signature, and nothing else", async () => {
 		const health = await fetch(`${base}/salud`);
 		expect(health.status).toBe(200);
-		expect(await health.json()).toMatchObject({ estado: "bien", app: "memoria" });
+		const body = (await health.json()) as { estado: string; app: string; version: string };
+		expect(body).toMatchObject({ estado: "bien", app: "memoria" });
+		// The version is the one in package.json, not one written by hand that goes stale.
+		const pkg = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8")) as { version: string };
+		expect(body.version).toBe(pkg.version);
 		const unsigned = await fetch(`${base}/buscar?q=te`);
 		expect(unsigned.status).toBe(401);
 		expect(await unsigned.json()).toMatchObject({ error: { codigo: "sin_firma" } });
@@ -420,6 +424,26 @@ describe("write routes", () => {
 		// The same key with another request is a 409, never somebody else's answer.
 		const other = await call("/notas", { method: "POST", body: { ...body, contenido: note("Ida", "Una amiga", "Otra cosa.") }, headers: { "idempotency-key": "alta-de-ida-1" } });
 		expect(other.status).toBe(409);
+	});
+
+	it("keys idempotency by subject and by the route without the door's prefix", async () => {
+		const body = { ruta: "personas/prefijo.md", contenido: note("Prefijo", "Una", "Igual."), motivo: "Prefijo" };
+		const first = await call("/notas", { method: "POST", body, headers: { "idempotency-key": "clave-prefijo" } });
+		expect(first.status).toBe(201);
+		// The same logical request through the door's prefix is a retry, not a different request.
+		const again = await call("/api/v1/memoria/notas", { method: "POST", body, headers: { "idempotency-key": "clave-prefijo" } });
+		expect(again.status).toBe(201);
+		expect(again.headers.get("idempotent-replayed")).toBe("true");
+		expect(again.body).toEqual(first.body);
+		// Another subject with the same key does its own write, not the first subject's answer.
+		const other = await call("/notas", {
+			method: "POST",
+			subject: "agente:otro",
+			body: { ruta: "personas/otro-sujeto.md", contenido: note("Otro", "Otra", "Distinta."), motivo: "Otra" },
+			headers: { "idempotency-key": "clave-prefijo" },
+		});
+		expect(other.status).toBe(201);
+		expect(other.body.ruta).toBe("personas/otro-sujeto.md");
 	});
 
 	it("refuses a body that is too big for a note, as a 413 of the contract", async () => {

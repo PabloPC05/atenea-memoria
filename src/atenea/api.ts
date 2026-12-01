@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { MemoryError } from "../errors.js";
@@ -27,8 +28,15 @@ export const ATENEA_PREFIX = "/api/v1/memoria";
 /** The largest JSON body a write may carry (a note is text; this is room for a long one). */
 export const MAX_ATENEA_BODY = "4mb";
 
-/** This server's own version, for `/salud`. */
-const VERSION = "0.1.0";
+/** This server's own version, for `/salud`, read from the `package.json` the image also copies, so it cannot go stale. */
+const VERSION = (() => {
+	try {
+		const pkg = createRequire(import.meta.url)("../../package.json") as { version?: string };
+		return pkg.version ?? "0.0.0";
+	} catch {
+		return "0.0.0";
+	}
+})();
 
 /** The reason a write is committed with when the caller does not give one: it becomes the commit message. */
 const DEFAULT_REASON = "Cambio desde Atenea";
@@ -124,6 +132,13 @@ export function routePath(originalUrl: string): string {
 	const raw = query === -1 ? originalUrl : originalUrl.slice(0, query);
 	if (raw === ATENEA_PREFIX) return "/";
 	return raw.startsWith(`${ATENEA_PREFIX}/`) ? raw.slice(ATENEA_PREFIX.length) : raw;
+}
+
+/** The route a request is keyed by for `Idempotency-Key`: the same with or without the door's prefix. */
+export function idempotencyRoute(originalUrl: string): string {
+	const query = originalUrl.indexOf("?");
+	const search = query === -1 ? "" : originalUrl.slice(query);
+	return `${routePath(originalUrl)}${search}`;
 }
 
 /**
@@ -568,15 +583,18 @@ async function events(ctx: Ctx): Promise<void> {
 /** Runs a write once per `Idempotency-Key`: a retry gets the same answer and no second commit. */
 async function idempotent(ctx: Ctx, run: () => Promise<{ status: number; body: unknown }>): Promise<void> {
 	const key = ctx.req.header("idempotency-key")?.trim() || null;
-	const fingerprint = ctx.store.fingerprint(ctx.req.method, ctx.req.originalUrl, bodyHash(bodyOf(ctx.req)));
-	const before = ctx.store.replay(key, fingerprint, ctx.now());
+	// The key belongs to the caller: two agents that pick the same one are not each other's retry. And the route is
+	// the one this listener sees, so `/notas` and `/api/v1/memoria/notas` are the same logical request.
+	const scopedKey = key === null ? null : `${ctx.caller.sujeto}\u0000${key}`;
+	const fingerprint = ctx.store.fingerprint(ctx.req.method, idempotencyRoute(ctx.req.originalUrl), bodyHash(bodyOf(ctx.req)));
+	const before = ctx.store.replay(scopedKey, fingerprint, ctx.now());
 	if (before) {
 		ctx.res.setHeader("Idempotent-Replayed", "true");
 		ctx.res.status(before.status).json(before.body);
 		return;
 	}
 	const answer = await run();
-	ctx.store.remember(key, fingerprint, answer.status, answer.body, ctx.now());
+	ctx.store.remember(scopedKey, fingerprint, answer.status, answer.body, ctx.now());
 	ctx.res.status(answer.status).json(answer.body);
 }
 

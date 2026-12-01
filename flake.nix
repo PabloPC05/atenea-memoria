@@ -10,7 +10,7 @@
         "x86_64-linux"
         "aarch64-linux"
       ];
-      # La CLI `memoria` (nix/memoria.nix) va también en macOS; el servidor, solo en Linux.
+      # Las CLIs `memoria` y `atenea` (nix/memoria.nix) van también en macOS; el servidor, solo en Linux.
       systemsCli = systems ++ [
         "x86_64-darwin"
         "aarch64-darwin"
@@ -23,8 +23,11 @@
         (forAll (pkgs: {
           default = pkgs.callPackage ./nix/package.nix { };
         }))
-        (forAllCli (pkgs: {
+        (forAllCli (pkgs: rec {
+          # Un solo paquete con bin/memoria y bin/atenea. `atenea` es el mismo derivation con otro nombre, para
+          # `nix build .#atenea`; lisa sigue usando `memoria` y no hace falta que cambie nada.
           memoria = pkgs.callPackage ./nix/memoria.nix { };
+          atenea = memoria;
         }));
 
       nixosModules.default = import ./nix/module.nix self;

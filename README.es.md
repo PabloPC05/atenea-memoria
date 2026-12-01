@@ -32,6 +32,28 @@ memoria buscar cocina --carpeta projects --limite 5
 
 Estructura, configuración, empaquetado y pruebas: [cli/README.md](cli/README.md).
 
+## El comando `atenea` (fase 1)
+
+La memoria se llama **Atenea**, y sus notas, sus archivos y su correo van bajo un solo comando. `atenea` es la entrada única que, de momento, llama por dentro a las tres CLIs de hoy: `memoria`, `archivos` y `correo` (las dos últimas viven en el kit de Lisa, no en este repo). En esta fase no se mueve código.
+
+```sh
+atenea buscar cocina --limite 3         # las tres búsquedas a la vez, agrupadas, con cabecera y total por parte
+atenea leer proyectos/alfa              # una nota…
+atenea leer f_a1b2c3                    # …un documento (su ID en el índice de archivos)…
+atenea leer 331da2e3c4.g.18c2ab9f       # …o un correo, solo por su forma
+atenea citar f_a1b2c3                   # la cita lista para pegar: [doc: f_… · ruta]
+atenea usos f_a1b2c3                    # qué notas citan ese documento
+atenea notas leer alfa                  # exactamente `memoria leer alfa`
+atenea archivos buscar apuntes          # ejecuta `archivos buscar apuntes` del PATH, tal cual
+atenea correo buscar --no-leidos        # ejecuta `correo buscar --no-leidos` del PATH, tal cual
+```
+
+- `atenea notas …` es `memoria …` (misma salida, mismos códigos). `atenea archivos …` y `atenea correo …` ejecutan los `archivos` y `correo` del `PATH`, pasándoles argumentos, entrada estándar y entorno tal cual y devolviendo su salida y su código tal cual; si la parte no está instalada: código 127 y una línea clara.
+- `memoria` sigue funcionando igual. Solo añade una línea por stderr, `aviso: memoria pasa a ser «atenea notas»`, cuando stderr es una terminal o con `ATENEA_AVISO=1` (nunca por stdout; la salida y los códigos no cambian). `atenea` pone `ATENEA_SIN_AVISO=1` en el entorno de las partes que lanza para que el aviso no salga cuando las llama él.
+- Nix: `.#atenea` es el mismo paquete que `.#memoria`: trae `bin/atenea` y `bin/memoria`.
+
+Los detalles, en [cli/README.md](cli/README.md#atenea-la-entrada-única).
+
 ## Dale a tu agente un enlace
 
 Una vez que la CLI `memoria` o el servidor MCP están disponibles para un agente (mira [Conectar clientes](#conectar-clientes)), mándale este enlace y nada más:

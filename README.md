@@ -32,6 +32,28 @@ memoria buscar kitchen --carpeta projects --limite 5
 
 Layout, configuration, packaging and tests: [cli/README.md](cli/README.md) (in Spanish).
 
+## The `atenea` command (phase 1)
+
+The memory is called **Atenea**, and its notes, its files and its mail go under one command. `atenea` is the single entry point that, for now, calls the three CLIs we have by name: `memoria`, `archivos` and `correo` (the last two live in the Lisa kit, not in this repo). No code moves in this phase.
+
+```sh
+atenea buscar kitchen --limite 3        # the three searches at once, grouped, with a header and a total per part
+atenea leer proyectos/alfa              # a note ...
+atenea leer f_a1b2c3                    # ... a document (its ID in the files index) ...
+atenea leer 331da2e3c4.g.18c2ab9f       # ... or an email, by its shape alone
+atenea citar f_a1b2c3                   # the citation, ready to paste: [doc: f_… · path]
+atenea usos f_a1b2c3                    # which notes cite that document
+atenea notas leer alfa                  # exactly `memoria leer alfa`
+atenea archivos buscar apuntes          # runs `archivos buscar apuntes` from the PATH, as is
+atenea correo buscar --no-leidos        # runs `correo buscar --no-leidos` from the PATH, as is
+```
+
+- `atenea notas …` is `memoria …` (same output, same exit codes). `atenea archivos …` and `atenea correo …` run the `archivos` and `correo` found on the `PATH`, passing arguments, stdin and environment as they are and returning their output and exit code as they are; if the part is not installed: exit code 127 and one clear line.
+- `memoria` keeps working unchanged. It only adds one line on stderr, `aviso: memoria pasa a ser «atenea notas»`, when stderr is a terminal or `ATENEA_AVISO=1` (never on stdout; output and exit codes do not change). `atenea` sets `ATENEA_SIN_AVISO=1` in the environment of the parts it runs so that the notice does not appear when it is the one calling.
+- Nix: `.#atenea` is the same package as `.#memoria`: it brings `bin/atenea` and `bin/memoria`.
+
+Details in [cli/README.md](cli/README.md#atenea-la-entrada-única).
+
 ## Give your agent one link
 
 Once the `memoria` CLI or MCP server is available to an agent (see [Connecting clients](#connecting-clients)), send it this link and nothing else:

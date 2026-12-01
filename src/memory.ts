@@ -65,6 +65,11 @@ export interface MemoryOptions {
 	authorDomain?: string;
 	committer?: { name: string; email: string };
 	log?: Logger;
+	/**
+	 * Called after a write is committed, with nothing to say back. The Atenea listener uses it to publish the
+	 * events of §8 as they happen; without it, nothing changes.
+	 */
+	onWrite?: () => void;
 }
 
 /** Arguments of the `search` tool. A type alias, not an interface: it goes through the tools' generic wrapper. */
@@ -705,6 +710,11 @@ export class MemoryService {
 			const hash = (await this.exists(contentPath)) && contentPath.endsWith(".md") ? blobHash(await this.readText(contentPath)) : null;
 			const finalCommit = (await this.git.head()) as string;
 			this.log("info", "memory.write", { client: client.id, tool, path: applied.result.path, commit: finalCommit.slice(0, 12), warnings: warnings.map((w) => w.code) });
+			try {
+				this.opts.onWrite?.();
+			} catch (error) {
+				this.log("warn", "memory.on_write_failed", { error: String(error) });
+			}
 			return { commit: finalCommit, hash, ...applied.result, warnings };
 		});
 	}

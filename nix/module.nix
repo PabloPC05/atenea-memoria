@@ -103,14 +103,66 @@ let
       ];
       default = "info";
     };
+
+    # The Atenea listener (common contract §3): a second listener that only answers the door, with its signature
+    # (§4.4). Off by default: an installation that does not ask for it keeps exactly the service it had.
+    atenea = {
+      enable = mkEnableOption "the Atenea listener behind the door (common contract §3, port 8781)";
+
+      address = mkOption {
+        type = types.str;
+        default = "127.0.0.1";
+        description = "Bind address of the Atenea listener. Only the door has to reach it.";
+      };
+
+      port = mkOption {
+        type = types.port;
+        default = 8781;
+        description = "Bind port of the Atenea listener (contract §3: memoria 8781).";
+      };
+
+      keyFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = ''
+          File with the key shared with the door. It is a secret: it is handed to the service as a systemd
+          credential (never in the configuration, the store or the log). It must hold at least 16 bytes. Changing
+          it needs `systemctl restart`, not a reload.
+        '';
+      };
+
+      idempotencyHours = mkOption {
+        type = types.ints.positive;
+        default = 24;
+        description = "How long an `Idempotency-Key` is honoured (contract §5: 24 h).";
+      };
+
+      eventsDays = mkOption {
+        type = types.ints.positive;
+        default = 30;
+        description = "How many days of events are kept to replay them on `Last-Event-ID` (contract §8).";
+      };
+    };
   };
 
   mkService =
     unitName: cfg:
     let
-      # No secrets travel as systemd credentials any more: the git remote and its webhook are gone (the notes repo is
-      # local and the server is its only writer). The tokens file is read directly (see tokensFile).
-      credentials = [ ];
+      # No secrets travel as systemd credentials any more, except the key shared with the door: the git remote and
+      # its webhook are gone (the notes repo is local and the server is its only writer) and the tokens file is read
+      # directly (see tokensFile). The Atenea key is a secret of the contract (§9), so it goes in as a credential.
+      credentials = lib.optional cfg.atenea.enable "atenea-key:${toString cfg.atenea.keyFile}";
+
+      # What the Atenea listener reads from its config file; without it, the server is the one of before.
+      ateneaSettings = optionalAttrs cfg.atenea.enable {
+        atenea = {
+          key_file = "/run/credentials/${unitName}.service/atenea-key";
+          address = cfg.atenea.address;
+          port = cfg.atenea.port;
+          idempotency_hours = cfg.atenea.idempotencyHours;
+          events_days = cfg.atenea.eventsDays;
+        };
+      };
 
       effectiveListen =
         if cfg.listen.private != null then
@@ -135,11 +187,19 @@ let
           listen = effectiveListen;
         }
         // optionalAttrs (cfg.tokensFile != null) { tokens_file = cfg.tokensFile; }
+        // ateneaSettings
         ;
 
       configFile = toml.generate "${unitName}.toml" settings;
     in
     mkIf cfg.enable {
+      assertions = [
+        {
+          assertion = !cfg.atenea.enable || cfg.atenea.keyFile != null;
+          message = "services.${unitName}.atenea.keyFile is needed to enable the Atenea listener: it is the file with the key shared with the door.";
+        }
+      ];
+
       users.users.${cfg.user} = {
         isSystemUser = mkDefault true;
         group = mkDefault cfg.group;

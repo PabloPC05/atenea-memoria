@@ -1,5 +1,6 @@
 import type { Server } from "node:http";
 import { join } from "node:path";
+import { startAtenea, type RunningAtenea } from "./atenea/server.js";
 import { TokenStore } from "./auth/tokens.js";
 import { buildClientsReport, ClientActivity, type ClientsService } from "./clients.js";
 import type { ServerConfig } from "./config.js";
@@ -11,6 +12,8 @@ export interface RunningServer {
 	memory: MemoryService;
 	tokens: TokenStore;
 	server: Server;
+	/** The Atenea listener, or null when it is off (the default). */
+	atenea: RunningAtenea | null;
 	stop: () => Promise<void>;
 }
 
@@ -25,12 +28,18 @@ function listen(app: ReturnType<typeof createApp>, address: string, port: number
 
 export async function startServer(config: ServerConfig, log: Logger = jsonLogger(undefined, config.logLevel)): Promise<RunningServer> {
 	if (config.ignoredKeys.length) log("warn", "config.ignored_keys", { keys: config.ignoredKeys, why: "this server no longer syncs with a git remote, accepts a push webhook nor extracts text from attached files; the notes repo lives in data_dir" });
+	// The Atenea listener exists only when the configuration asks for it; the hook below is what tells it that a
+	// write happened, and it does nothing until it is there.
+	let atenea: RunningAtenea | null = null;
 	const memory = new MemoryService({
 		repoDir: join(config.dataDir, "repo"),
 		indexPath: join(config.dataDir, "index.sqlite"),
 		branch: config.branch,
 		authorDomain: config.authorDomain,
 		log,
+		onWrite: () => {
+			atenea?.catchUp().catch((error: Error) => log("warn", "atenea.events.catch_up_failed", { error: error.message }));
+		},
 	});
 	await memory.start();
 	const tokens = new TokenStore(config.tokensFile);
@@ -58,12 +67,17 @@ export async function startServer(config: ServerConfig, log: Logger = jsonLogger
 		listen: `${config.listen.address}:${config.listen.port}`,
 		tokens: tokens.count,
 	});
+	if (config.atenea) {
+		atenea = await startAtenea(config.atenea, { memory, log, storePath: join(config.dataDir, "atenea.sqlite") });
+	}
 	return {
 		memory,
 		tokens,
 		server,
+		atenea,
 		stop: async () => {
 			clearInterval(flushActivity);
+			await atenea?.close();
 			await new Promise<void>((r) => server.close(() => r()));
 			await memory.stop();
 			activity.close();

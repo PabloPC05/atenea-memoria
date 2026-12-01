@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+result
+*.log
+.git
+.gitignore
+.flake
+docs/agent-setup/**

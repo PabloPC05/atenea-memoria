@@ -20,9 +20,10 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   Fallo, analizar, conServidor, correr, ejecutarCli, enUnaLinea, esAyuda, fechaCorta, imprimirJson, plano, resolverOrden, simular, textoDe, usar, usarOFallar
 } from "./lib/nativa.mjs";
+import { avisarAtajo } from "./lib/aviso.mjs";
 import { VENTANA_CARACTERES, VENTANA_LINEAS, miles, paginaDe, rangoDe, trozoDeListado } from "./lib/paginas.mjs";
 
-const VERSION = "2.3.0";
+const VERSION = "2.4.0";
 /** Una nota de más caracteres que esto es «larga»: `memoria leer` da su índice de secciones en vez de ella entera. */
 const NOTA_LARGA = 4000;
 const MEMORIA_DIR = (process.env.MEMORIA_DIR ?? "").trim();
@@ -1646,4 +1647,6 @@ async function principal(argv) {
   return 2;
 }
 
+// Atenea (fase 1): `memoria` pasa a ser `atenea notas`; sigue igual y avisa en una línea por stderr (ver lib/aviso.mjs).
+avisarAtajo("memoria", "notas");
 await ejecutarCli("memoria", principal);

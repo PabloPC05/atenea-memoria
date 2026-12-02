@@ -171,6 +171,7 @@ citas del §6 tal y como se escriben en la memoria.
   "total": 1,
   "usos": [
     {
+      "id": "temas/universidad.md",
       "nota": "temas/universidad.md",
       "titulo": "Universidad",
       "linea": 12,
@@ -182,6 +183,10 @@ citas del §6 tal y como se escriben en la memoria.
 ```
 
 - Una entrada **por cita**, con su nota y su línea (1-based): la misma nota puede citar el mismo ID dos veces.
+- `id` es **la ruta de la nota** (§6: el `id` de una nota es su ruta, sin prefijo), como en `buscar`, `listar` y
+  `resolver`. `nota` trae **lo mismo** y se conserva **solo por compatibilidad** con lo que se escribió antes de la
+  v0.7 (y lo que lo lea hoy sigue funcionando): quien lo lea, que pase a `id`; `nota` se quitará en una versión
+  futura que se avisará en el contrato. Quien lee las respuestas debe aceptar los dos mientras tanto.
 - Vale tanto la cita `[doc: f_… · …]` como la de correo `[correo: c_… · …]` y el ID suelto en el texto, siempre
   que no vaya pegado a otras letras o números.
 - `cita` es **siempre texto** y es la cita de **ese** ID: si una línea cita un documento y un correo, cada `usos`

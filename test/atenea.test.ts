@@ -361,6 +361,25 @@ describe("read routes", () => {
 	});
 });
 
+describe("usos: the id of a note is its path (§6)", () => {
+	it("gives `id` as the path of the note and keeps `nota` with the same value", async () => {
+		const doc = await call("/usos/f_7k2m9xqa");
+		expect(doc.status).toBe(200);
+		const usos = doc.body.usos as { id: string; nota: string }[];
+		expect(usos.length).toBeGreaterThan(0);
+		// Other tests of the file may cite the same document from more notes: this one is always there.
+		expect(usos.map((uso) => uso.id)).toContain("temas/universidad.md");
+		for (const uso of usos) {
+			expect(uso.id).toMatch(/^temas\/[a-z-]+\.md$/);
+			expect(uso.nota).toBe(uso.id);
+		}
+		// The same id that `buscar` and `resolver` give for that note.
+		const resolved = await call("/resolver/temas/universidad.md");
+		expect(resolved.status).toBe(200);
+		expect(resolved.body.id).toBe("temas/universidad.md");
+	});
+});
+
 describe("write routes", () => {
 	it("creates a note through the memory's own rules, with the reason of the caller", async () => {
 		const made = await call("/notas", { method: "POST", body: { ruta: "temas/plazos.md", contenido: note("Plazos", "Pendientes", "## Pendiente\n\n- [ ] Llamar · Sam · 2026-04-02 [web]\n"), motivo: "Plazos" } });

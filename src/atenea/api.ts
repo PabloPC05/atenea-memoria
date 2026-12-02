@@ -472,7 +472,7 @@ async function usages(ctx: Ctx): Promise<void> {
 	// the whole folder by hand.
 	const found = await ctx.memory.git.run(["grep", "-l", "-I", "-F", "-e", id], { allowFail: true });
 	const paths = found.code === 0 ? found.stdout.split("\n").filter(Boolean) : [];
-	const usos: { nota: string; titulo: string; linea: number; texto: string; cita: string }[] = [];
+	const usos: { id: string; nota: string; titulo: string; linea: number; texto: string; cita: string }[] = [];
 	for (const path of paths.sort()) {
 		const row = ctx.memory.index.getNote(path);
 		if (!row) continue; // a file that is not a note cites nothing
@@ -480,7 +480,8 @@ async function usages(ctx: Ctx): Promise<void> {
 		if (source === null) continue;
 		source.split("\n").forEach((line, index) => {
 			if (!lineCites(line, id)) return;
-			usos.push({ nota: path, titulo: row.title ?? row.name, linea: index + 1, texto: line.trim().slice(0, 500), cita: citationOn(line, id) });
+			// `id` is the path of the note (§6). `nota` repeats it so what already reads `nota` keeps working for now.
+			usos.push({ id: path, nota: path, titulo: row.title ?? row.name, linea: index + 1, texto: line.trim().slice(0, 500), cita: citationOn(line, id) });
 		});
 	}
 	ctx.res.status(200).json({ id, total: usos.length, usos });
